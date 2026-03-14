@@ -7,8 +7,8 @@ from src.matching.engine import run_matching
 def main():
     # Load data
     print("Loading data...")
-    txns = load_kyriba_transactions("Raw/Cash flow 260312.xlsx")
-    bills = load_netsuite_bills("Raw/MIS 2603 H1 - format Split.xlsx", sheet_name="SG&A")
+    txns = load_kyriba_transactions("data/samples/Cash flow 260312.xlsx")
+    bills = load_netsuite_bills("data/samples/MIS 2603 H1 - format Split.xlsx", sheet_name="SG&A")
     print(f"  Kyriba transactions: {len(txns)}")
     print(f"  NetSuite open bills: {len(bills)}")
 

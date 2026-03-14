@@ -273,7 +273,7 @@ Reads the NetSuite MIS Excel export. Key transformations:
 
 ## Test Results (Sample Data)
 
-Run against real data: 24 Kyriba transactions from `Cash flow 260312.xlsx` matched against 347 NetSuite bills from `MIS 2603 H1 - format Split.xlsx`.
+Run against real data: 24 Kyriba transactions from `data/samples/Cash flow 260312.xlsx` matched against 347 NetSuite bills from `data/samples/MIS 2603 H1 - format Split.xlsx`.
 
 ### Summary
 
