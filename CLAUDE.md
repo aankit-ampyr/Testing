@@ -1,8 +1,18 @@
 # AGP Bank Reconciliation System
 
-## Project Overview
+Middle-layer connecting Kyriba (treasury) and NetSuite (ERP) to automate daily bank reconciliation for 3 service companies. Matches bank transactions against open vendor invoices, presents for human review, posts approved payments to NetSuite.
 
-Middle-layer system connecting Kyriba (treasury/banking) and NetSuite (ERP) to automate daily bank reconciliation for AGP's 3 service companies. Downloads bank transactions from Kyriba, matches them against open vendor invoices in NetSuite, presents matches for human review, and posts approved payments back to NetSuite.
+## Development Rules
+
+- ALWAYS add type hints to every function signature
+- CRITICAL: All monetary amounts MUST use `Decimal`. NEVER cast to `float` — precision loss causes reconciliation errors. Quantize to 2 decimal places immediately after ingestion.
+- NEVER modify files in `data/samples/` — these are real financial reference data
+- NEVER log OAuth tokens, API secrets, or raw PII from bank narratives in plain text
+- After modifying matching logic in `src/matching/engine.py` or `src/parsers/narrative_parser.py`, ALWAYS run `python -X utf8 run_matching.py` to verify tier resolution is intact
+- When adding new features, update the relevant doc in `docs/`
+- Use `httpx` (async-capable) for all new HTTP API clients
+- Use `logging` module for all output in library code (`print` only in CLI scripts like `run_matching.py`)
+- CRITICAL: Tier 4 combination matching is O(n^k). NEVER remove the `MAX_CANDIDATES=30` cap or the pre-filter guards in `_find_combination()` — without them, 347 bills causes an infinite hang
 
 ## Quick Start
 
@@ -13,101 +23,132 @@ python -X utf8 run_matching.py          # Run matching engine against sample dat
 
 The `-X utf8` flag is required on Windows for German bank narrative characters.
 
+## Linting & Formatting
+
+```bash
+ruff check .                            # Lint
+ruff format .                           # Format
+```
+
+Run both before finishing any code task.
+
+## Testing
+
+- Framework: `pytest`
+- Tests mirror `src/` structure: `tests/test_loaders.py`, `tests/test_narrative_parser.py`, `tests/matching/test_engine.py`
+- Parser tests: use real narrative samples from the "Bank Narrative Parser" section in `docs/MATCHING_ENGINE.md`
+- Matching tests: use synthetic datasets, NOT real financial data from `data/samples/`
+- Mock all external HTTP calls with `respx` (httpx-compatible mock library)
+- Run: `pytest tests/ -v`
+
 ## Project Structure
 
 ```text
 AGP-Bank-Rec/
-├── CLAUDE.md                           # This file - project context for Claude
-├── requirements.txt                    # Python dependencies
-├── run_matching.py                     # CLI test runner
-├── data/
-│   └── samples/                        # Real sample Excel files (repo is private)
-│       ├── Cash flow 260312.xlsx       # Kyriba bank transactions
-│       └── MIS 2603 H1 - format Split.xlsx  # NetSuite open vendor bills
+├── CLAUDE.md                              # AI agent context and rules
+├── requirements.txt                       # Python dependencies
+├── run_matching.py                        # CLI test runner
+├── data/samples/                          # Real sample Excel files (private repo)
 ├── src/
-│   ├── loaders.py                      # Excel data loaders (will be replaced by API clients)
-│   ├── models/
-│   │   └── data_models.py             # All dataclasses and enums
-│   ├── parsers/
-│   │   └── narrative_parser.py        # Bank narrative parser (7 bank formats)
-│   └── matching/
-│       └── engine.py                  # 5-tier matching engine (entry: run_matching())
-├── tests/                              # Unit tests (empty - needs building)
+│   ├── loaders.py                         # Excel loaders (future: replaced by API clients)
+│   ├── models/data_models.py              # Dataclasses and enums
+│   ├── parsers/narrative_parser.py        # Bank narrative parser (7 formats)
+│   └── matching/engine.py                 # 5-tier matching engine
+├── tests/                                 # pytest tests (to be built)
 ├── docs/
-│   ├── PRD.md                          # Product requirements
-│   ├── MATCHING_ENGINE.md              # Full technical doc of matching logic
-│   ├── discovery_notes.md              # Workflow call analysis
-│   └── api_analysis/
-│       ├── kyriba_api_catalog.md       # Full Kyriba API catalog (25 APIs, 3 needed)
-│       ├── kyriba_endpoints.md         # Kyriba endpoint details
-│       ├── netsuite_endpoints.md       # NetSuite endpoint details
-│       ├── netsuite_testing_strategy.md # Sandbox testing approach
-│       └── FINDINGS.md                 # Outstanding API questions
-└── archive/                            # Superseded docs kept for reference
-    └── PROJECT_PLAN.md                 # Original project plan (outdated)
+│   ├── PRD.md                             # Product requirements
+│   ├── MATCHING_ENGINE.md                 # Matching engine technical doc
+│   ├── discovery_notes.md                 # Workflow call analysis
+│   └── api_analysis/                      # Kyriba & NetSuite API research
+└── archive/                               # Superseded docs
 ```
 
 ## Architecture
 
-The system has 4 parts (only Part 3 is built so far):
+4 parts (only Part 3 is built):
 
-1. **Fetch transactions from Kyriba** (not built - API client needed)
-2. **Fetch open invoices from NetSuite** (not built - SuiteQL client needed)
-3. **Match payments to invoices** (BUILT - `src/matching/engine.py`)
-4. **Post approved matches to NetSuite** (not built - payment poster needed)
+1. **Fetch from Kyriba** — not built → `src/api/kyriba_client.py`
+2. **Fetch from NetSuite** — not built → `src/api/netsuite_client.py`
+3. **Match payments** — BUILT → `src/matching/engine.py`
+4. **Post to NetSuite** — not built → `src/api/netsuite_poster.py`
 
-## Code Conventions
+## Environment Variables
 
-- Python 3.12+ (uses `type | None` union syntax)
-- Dataclasses for all models (no Pydantic yet)
-- Decimal for all monetary amounts (never float)
-- All amounts quantized to 2 decimal places
-- Type hints on all function signatures
+Not yet needed (matching engine runs offline). When building API clients, create `.env`:
 
-## Domain Knowledge
+```bash
+# Kyriba (OAuth 2.0 Client Credentials)
+KYRIBA_BASE_URL=https://demo.kyriba.com
+KYRIBA_CLIENT_ID=
+KYRIBA_CLIENT_SECRET=
 
-- **Kyriba `description` field** is unstructured free text from banks. Format varies by bank (ABN AMRO uses SEPA `/TAG/` format, NordLB uses free text with IBANs, NatWest is minimal). This is the primary source for vendor names and invoice refs.
-- **Kyriba `reference` field** is NOT the invoice number - it's a Kyriba-internal payment reference.
-- **NetSuite `otherrefnum`** is the vendor's own invoice number (what we match against). Can be comma-separated.
-- **NetSuite `tranid`** is NetSuite's internal bill number (different from vendor's ref).
-- **Service companies** have no project codes. Cash flow = "Vendor Payment" for all bill payments.
-- **Entity identification** is via unique bank account code in Kyriba (e.g. `EURVOLK22801`).
+# NetSuite (OAuth 1.0 TBA)
+NETSUITE_ACCOUNT_ID=
+NETSUITE_CONSUMER_KEY=
+NETSUITE_CONSUMER_SECRET=
+NETSUITE_TOKEN_ID=
+NETSUITE_TOKEN_SECRET=
+NETSUITE_BASE_URL=https://{account_id}.suitetalk.api.netsuite.com/services/rest
+```
 
-## 3 Service Companies (Phase 1 Scope)
+## Error Handling Patterns
+
+- Use `logging` module with `logger = logging.getLogger(__name__)`
+- HTTP 429 (rate limit) and 5xx (server error): retry with exponential backoff (max 3 retries)
+- Define custom exceptions in `src/models/exceptions.py`:
+  - `KyribaAPIError`, `NetSuiteAPIError` — API call failures
+  - `MatchingError` — matching engine errors
+  - `PostingError` — NetSuite payment creation failures
+- NEVER silently swallow exceptions in API or posting code
+
+## Domain Knowledge (Critical Constraints)
+
+- **Kyriba `description`** is unstructured free text. Format varies by bank (SEPA `/TAG/`, NordLB free text, NatWest minimal). This is the primary source for vendor names and invoice refs.
+- **Kyriba `reference`** is NOT the invoice number — it's Kyriba-internal. Do not match against it.
+- **NetSuite `otherrefnum`** = vendor's invoice number (match target). Can be comma-separated.
+- **SEPA Batch payments** aggregate multiple payments into one line with no per-payment detail. These CANNOT be matched — flag as UNMATCHED.
+- **Entity identification** is via bank account code (e.g. `EURVOLK22801`). Entity filtering (matching within same subsidiary) is not yet implemented.
+
+## 3 Service Companies (Phase 1)
 
 - Ampyr Solar Deutschland GmbH
 - ASE NL Service Center B.V.
 - ASE Management Services Limited
 
-## Matching Engine Configuration
+## Matching Engine Config
 
-These constants in `src/matching/engine.py` affect matching behavior:
+Constants in `src/matching/engine.py`:
 
-| Constant | Current Value | Notes |
-|----------|---------------|-------|
-| `AMOUNT_TOLERANCE` | 0.05 | EUR/GBP rounding tolerance |
+| Constant | Value | Notes |
+|----------|-------|-------|
+| `AMOUNT_TOLERANCE` | 0.05 | Rounding tolerance in EUR/GBP |
 | `DATE_WINDOW_DAYS` | 180 | Bills can be months overdue |
-| `VENDOR_FUZZY_THRESHOLD` | 70 | rapidfuzz score 0-100 |
+| `VENDOR_FUZZY_THRESHOLD` | 70 | rapidfuzz token_sort_ratio (0-100) |
 | `MAX_COMBINATION_SIZE` | 10 | Max bills per Tier 4 combo |
-| `MAX_CANDIDATES` | 30 | Cap for combination search pool |
-
-## Testing
-
-No test framework set up yet. Currently validated via `run_matching.py` against real sample data. See `docs/MATCHING_ENGINE.md` "Test Results" section for detailed analysis.
+| `MAX_CANDIDATES` | 30 | CRITICAL: cap for combination search pool |
 
 ## What Needs Building Next
 
-1. Entity filtering (match only within same subsidiary)
-2. Kyriba API client (OAuth 2.0, `GET /api/v1/cash-flows/`)
-3. NetSuite API client (OAuth 1.0 TBA, SuiteQL queries)
-4. Review dashboard (Francine approves/rejects matches)
-5. NetSuite payment poster (`POST /record/v1/vendorPayment`)
-6. Unit tests for parser and matching engine
+| Priority | Task | Target File | Library |
+|----------|------|-------------|---------|
+| 1 | Entity filtering (match within subsidiary) | `src/matching/engine.py` | — |
+| 2 | Kyriba API client | `src/api/kyriba_client.py` | `httpx` |
+| 3 | NetSuite API client | `src/api/netsuite_client.py` | `httpx` |
+| 4 | Review dashboard | `src/dashboard/` | TBD (Streamlit or FastAPI) |
+| 5 | NetSuite payment poster | `src/api/netsuite_poster.py` | `httpx` |
+| 6 | Unit tests | `tests/` | `pytest`, `respx` |
+
+## Code Conventions
+
+- Python 3.12+ (`type | None` union syntax)
+- Dataclasses for models (no Pydantic yet)
+- Type hints on all functions
+- `Decimal` for all money, quantized to 2 decimal places
 
 ## API Docs
 
-- Kyriba API catalog: `docs/api_analysis/kyriba_api_catalog.md`
-- Kyriba endpoints: `docs/api_analysis/kyriba_endpoints.md`
-- NetSuite endpoints: `docs/api_analysis/netsuite_endpoints.md`
-- NetSuite testing: `docs/api_analysis/netsuite_testing_strategy.md`
-- Outstanding API questions: `docs/api_analysis/FINDINGS.md`
+- `docs/api_analysis/kyriba_api_catalog.md` — full API catalog
+- `docs/api_analysis/kyriba_endpoints.md` — endpoint details
+- `docs/api_analysis/netsuite_endpoints.md` — endpoint details
+- `docs/api_analysis/netsuite_testing_strategy.md` — sandbox approach
+- `docs/api_analysis/FINDINGS.md` — outstanding questions
